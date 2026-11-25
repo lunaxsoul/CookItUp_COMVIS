@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../models/history_record.dart';
+import '../services/history_service.dart';
 import 'nutrition_screen.dart';
 import 'profile_screen.dart';
+import 'result_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -11,73 +16,38 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
+  final HistoryService _historyService = HistoryService();
+
+  List<HistoryRecord> _history = const [];
+  bool _isLoading = true;
   String _selectedFilter = 'All';
 
-  final List<_HistoryItem> _historyItems = const [
-    _HistoryItem(
-      name: 'Grilled Chicken Bowl',
-      confidence: 0.92,
-      date: 'Today, 09:14 AM',
-      calories: '420 kcal',
-      protein: '42g protein',
-      type: 'Food',
-      icon: Icons.ramen_dining_outlined,
-    ),
-    _HistoryItem(
-      name: 'Grilled Salmon',
-      confidence: 0.88,
-      date: 'Yesterday, 07:32 PM',
-      calories: '520 kcal',
-      protein: '38g protein',
-      type: 'Food',
-      icon: Icons.set_meal_outlined,
-    ),
-    _HistoryItem(
-      name: 'Açaí Bowl',
-      confidence: 0.95,
-      date: '27 Aug 2025, 12:15 PM',
-      calories: '320 kcal',
-      protein: '12g protein',
-      type: 'Food',
-      icon: Icons.breakfast_dining_outlined,
-    ),
-    _HistoryItem(
-      name: 'Fried Rice',
-      confidence: 0.87,
-      date: '26 Aug 2025, 01:03 PM',
-      calories: '410 kcal',
-      protein: '10g protein',
-      type: 'Food',
-      icon: Icons.rice_bowl_outlined,
-    ),
-    _HistoryItem(
-      name: 'Chicken Wrap',
-      confidence: 0.90,
-      date: '25 Aug 2025, 06:42 PM',
-      calories: '360 kcal',
-      protein: '28g protein',
-      type: 'Food',
-      icon: Icons.lunch_dining_outlined,
-    ),
-    _HistoryItem(
-      name: 'Fruit Salad',
-      confidence: 0.93,
-      date: '24 Aug 2025, 11:20 AM',
-      calories: '210 kcal',
-      protein: '4g protein',
-      type: 'Food',
-      icon: Icons.apple_outlined,
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
 
-  List<_HistoryItem> get _filteredItems {
-    if (_selectedFilter == 'All') {
-      return _historyItems;
+  Future<void> _loadHistory() async {
+    setState(() => _isLoading = true);
+
+    final history = await _historyService.getHistory();
+
+    if (!mounted) return;
+
+    setState(() {
+      _history = history;
+      _isLoading = false;
+    });
+  }
+
+  List<HistoryRecord> get _filteredHistory {
+    if (_selectedFilter == 'Date') {
+      return [..._history]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
 
-    return _historyItems
-        .where((item) => item.type == _selectedFilter)
-        .toList();
+    return _history;
   }
 
   @override
@@ -91,18 +61,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: Stack(
                 children: [
                   _buildBottomDecoration(),
-
-                  SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildHeader(),
-                        const SizedBox(height: 18),
-                        _buildFilters(),
-                        const SizedBox(height: 18),
-                        _buildHistoryList(),
-                      ],
+                  RefreshIndicator(
+                    color: const Color(0xFF285F53),
+                    backgroundColor: const Color(0xFFFBFAF6),
+                    onRefresh: _loadHistory,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildHeader(),
+                          const SizedBox(height: 18),
+                          _buildFilters(),
+                          const SizedBox(height: 18),
+                          _buildContent(),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -115,6 +90,36 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
+  Widget _buildContent() {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 90),
+        child: Center(
+          child: CircularProgressIndicator(
+            color: Color(0xFF285F53),
+          ),
+        ),
+      );
+    }
+
+    final items = _filteredHistory;
+
+    if (items.isEmpty) {
+      return _buildEmptyState();
+    }
+
+    return Column(
+      children: items
+          .map(
+            (item) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _buildHistoryCard(item),
+            ),
+          )
+          .toList(),
+    );
+  }
+
   Widget _buildHeader() {
     return Row(
       children: [
@@ -123,6 +128,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
+
                 'History',
                 style: TextStyle(
                   fontSize: 28,
@@ -166,7 +172,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     const filters = [
       'All',
       'Food',
-      'Nutrition',
       'Date',
     ];
 
@@ -188,9 +193,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             },
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 18,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: selected
@@ -208,7 +211,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight:
-                  selected ? FontWeight.w700 : FontWeight.w500,
+                      selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected
                       ? Colors.white
                       : const Color(0xFF6D8179),
@@ -221,33 +224,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _buildHistoryList() {
-    final items = _filteredItems;
-
-    if (items.isEmpty) {
-      return _buildEmptyState();
-    }
-
-    return Column(
-      children: items
-          .map(
-            (item) => Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: _buildHistoryCard(item),
-        ),
-      )
-          .toList(),
-    );
-  }
-
-  Widget _buildHistoryCard(_HistoryItem item) {
+  Widget _buildHistoryCard(HistoryRecord item) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () {
-          // Coming soon History detail
-        },
+        onTap: () => _openHistoryResult(item),
         child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
@@ -260,15 +242,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Row(
             children: [
               _buildFoodThumbnail(item),
-
               const SizedBox(width: 12),
-
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.name,
+                      item.prettyName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -277,9 +257,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         color: Color(0xFF38564E),
                       ),
                     ),
-
                     const SizedBox(height: 4),
-
                     Text(
                       '${(item.confidence * 100).round()}% confidence',
                       style: const TextStyle(
@@ -287,58 +265,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         color: Color(0xFF5F8A7C),
                       ),
                     ),
-
                     const SizedBox(height: 2),
-
                     Text(
-                      item.date,
+                      _formatDate(item.createdAt),
                       style: const TextStyle(
                         fontSize: 10.5,
                         color: Color(0xFF8B9892),
                       ),
                     ),
-
-                    const SizedBox(height: 8),
-
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.local_fire_department_outlined,
-                          size: 17,
-                          color: Color(0xFFE77858),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          item.calories,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: Color(0xFF667A72),
-                          ),
-                        ),
-
-                        const SizedBox(width: 15),
-
-                        const Icon(
-                          Icons.eco_outlined,
-                          size: 17,
-                          color: Color(0xFF4D866C),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          item.protein,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: Color(0xFF667A72),
-                          ),
-                        ),
-                      ],
-                    ),
                   ],
                 ),
               ),
-
               const SizedBox(width: 6),
-
+              IconButton(
+                onPressed: () => _deleteHistory(item),
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  size: 21,
+                  color: Color(0xFF9AA7A1),
+                ),
+                tooltip: 'Delete',
+              ),
               const Icon(
                 Icons.chevron_right_rounded,
                 size: 25,
@@ -351,10 +298,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _buildFoodThumbnail(_HistoryItem item) {
+  Widget _buildFoodThumbnail(HistoryRecord item) {
     return Container(
       width: 88,
       height: 88,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         color: const Color(0xFFE9EFE7),
@@ -362,12 +310,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
           color: const Color(0xFFDCE4DB),
         ),
       ),
-      child: Center(
-        child: Icon(
-          item.icon,
-          size: 38,
-          color: const Color(0xFF5D8976),
-        ),
+      child: Image.file(
+        File(item.imagePath),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) {
+          return const Center(
+            child: Icon(
+              Icons.image_not_supported_outlined,
+              size: 34,
+              color: Color(0xFF6F907F),
+            ),
+          );
+        },
       ),
     );
   }
@@ -395,7 +349,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           SizedBox(height: 14),
           Text(
-            'No records found',
+            'No records yet',
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w700,
@@ -404,8 +358,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           SizedBox(height: 6),
           Text(
-            'Your food scans and nutrition records\n'
-                'will appear here.',
+            'Your food scans will appear here\nafter you analyse a photo.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12,
@@ -439,7 +392,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       child: Row(
         children: List.generate(
           items.length,
-              (index) {
+          (index) {
             final selected = index == 1;
             final item = items[index];
 
@@ -448,7 +401,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 onTap: () {
                   if (index == 0) {
                     Navigator.of(context).popUntil(
-                          (route) => route.isFirst,
+                      (route) => route.isFirst,
                     );
                     return;
                   }
@@ -487,9 +440,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       item.$2,
                       style: TextStyle(
                         fontSize: 11,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
                         color: selected
                             ? const Color(0xFF17483F)
                             : const Color(0xFFA2ACA6),
@@ -526,24 +478,51 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
   }
-}
 
-class _HistoryItem {
-  const _HistoryItem({
-    required this.name,
-    required this.confidence,
-    required this.date,
-    required this.calories,
-    required this.protein,
-    required this.type,
-    required this.icon,
-  });
+  Future<void> _openHistoryResult(HistoryRecord item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ResultScreen(
+          prediction: item.toPrediction(),
+        ),
+      ),
+    );
 
-  final String name;
-  final double confidence;
-  final String date;
-  final String calories;
-  final String protein;
-  final String type;
-  final IconData icon;
+    if (mounted) {
+      await _loadHistory();
+    }
+  }
+
+  Future<void> _deleteHistory(HistoryRecord item) async {
+    await _historyService.delete(item.id);
+    await _loadHistory();
+  }
+
+  String _formatDate(DateTime date) {
+    final now = DateTime.now();
+    final localDate = date.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final itemDay = DateTime(
+      localDate.year,
+      localDate.month,
+      localDate.day,
+    );
+
+    final difference = today.difference(itemDay).inDays;
+
+    final hour = localDate.hour.toString().padLeft(2, '0');
+    final minute = localDate.minute.toString().padLeft(2, '0');
+
+    if (difference == 0) {
+      return 'Today, $hour:$minute';
+    }
+
+    if (difference == 1) {
+      return 'Yesterday, $hour:$minute';
+    }
+
+    return '${localDate.day.toString().padLeft(2, '0')}/'
+        '${localDate.month.toString().padLeft(2, '0')}/'
+        '${localDate.year}, $hour:$minute';
+  }
 }

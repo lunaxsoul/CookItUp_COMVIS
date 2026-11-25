@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/food_prediction.dart';
+import '../services/history_service.dart';
 import 'result_screen.dart';
 
 class AnalyzingScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class _AnalyzingScreenState extends State<AnalyzingScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animationController;
   Timer? _stepTimer;
+  final HistoryService _historyService = HistoryService();
 
   int _currentStep = 0;
   bool _hasError = false;
@@ -60,13 +62,23 @@ class _AnalyzingScreenState extends State<AnalyzingScreen>
       _stepTimer?.cancel();
       setState(() => _currentStep = 2);
 
+      final prediction = result[0] as FoodPrediction;
+
+      try {
+        await _historyService.add(prediction);
+      } catch (e) {
+        debugPrint('Could not save scan history: $e');
+      }
+
+      if (!mounted) return;
+
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted) return;
 
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ResultScreen(
-            prediction: result[0] as FoodPrediction,
+            prediction: prediction,
           ),
         ),
       );
