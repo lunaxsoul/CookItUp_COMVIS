@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/food_prediction.dart';
 import '../models/meal.dart';
-import '../services/mealdb_service.dart';
+import '../services/local_recipe_service.dart';
+import '../services/scan_history_service.dart';
 import 'recipe_screen.dart';
 import 'nutrition_detail_screen.dart';
 
@@ -16,15 +17,38 @@ class ResultScreen extends StatefulWidget {
 }
 
 class _ResultScreenState extends State<ResultScreen> {
-  final _mealDbService = MealDbService();
+  final _localRecipeService = LocalRecipeService();
   late final Future<Meal?> _mealFuture;
+  late final Future<Nutrition?> _nutritionFuture;
 
   @override
   void initState() {
     super.initState();
     _mealFuture = widget.prediction.isRecognized
-        ? _mealDbService.searchByName(widget.prediction.label)
+        ? _localRecipeService.searchByName(widget.prediction.label)
         : Future.value(null);
+    _nutritionFuture = _mealFuture.then(
+      (meal) => _localRecipeService.nutritionForLabel(
+        widget.prediction.label,
+        meal: meal,
+      ),
+    );
+    _saveScan();
+  }
+
+  // Save this scan to history (once per time the screen opens).
+  Future<void> _saveScan() async {
+    if (!widget.prediction.isRecognized) return;
+    try {
+      final meal = await _mealFuture;
+      final nutrition = await _nutritionFuture;
+      await ScanHistoryService().addScan(
+        label: widget.prediction.label,
+        confidence: widget.prediction.confidence,
+        meal: meal,
+        nutrition: nutrition,
+      );
+    } catch (_) {}
   }
 
   @override
@@ -45,7 +69,12 @@ class _ResultScreenState extends State<ResultScreen> {
                   const SizedBox(height: 24),
                   _buildFoodTitle(prediction),
                   const SizedBox(height: 22),
-                  _buildNutritionSection(),
+                  FutureBuilder<Nutrition?>(
+                    future: _nutritionFuture,
+                    builder: (context, snapshot) {
+                      return _buildNutritionSection(snapshot.data);
+                    },
+                  ),
                   const SizedBox(height: 22),
                   _buildConfidenceCard(prediction),
                   const SizedBox(height: 24),
@@ -219,9 +248,9 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  Widget _buildNutritionSection() {
-    // FoodPrediction is still dummy
-    // Find and change with backend later
+  Widget _buildNutritionSection(Nutrition? n) {
+    // Values are estimated per typical serving (from local_recipes.json).
+    String g(double? v) => v == null ? '-' : '${v.round()}g';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -268,7 +297,7 @@ class _ResultScreenState extends State<ResultScreen> {
             Expanded(
               child: _nutritionCard(
                 icon: Icons.local_fire_department_outlined,
-                value: '420',
+                value: n == null ? '-' : '${n.kcal}',
                 unit: 'kcal',
                 label: 'Calories',
               ),
@@ -277,7 +306,7 @@ class _ResultScreenState extends State<ResultScreen> {
             Expanded(
               child: _nutritionCard(
                 icon: Icons.spa_outlined,
-                value: '35g',
+                value: g(n?.protein),
                 unit: '',
                 label: 'Protein',
               ),
@@ -286,7 +315,7 @@ class _ResultScreenState extends State<ResultScreen> {
             Expanded(
               child: _nutritionCard(
                 icon: Icons.water_drop_outlined,
-                value: '42g',
+                value: g(n?.carbs),
                 unit: '',
                 label: 'Carbs',
               ),
@@ -295,7 +324,7 @@ class _ResultScreenState extends State<ResultScreen> {
             Expanded(
               child: _nutritionCard(
                 icon: Icons.set_meal_outlined,
-                value: '14g',
+                value: g(n?.fat),
                 unit: '',
                 label: 'Fat',
               ),
