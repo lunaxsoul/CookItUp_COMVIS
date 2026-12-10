@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.cookitup.food_classifier"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
