@@ -141,7 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: () {
           Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => const ProfileScreen(),
+              builder: (_) => ProfileScreen(classifier: widget.classifier),
             ),
           );
         },
@@ -365,7 +365,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (index == 1) {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => const HistoryScreen(),
+                      builder: (_) => HistoryScreen(classifier: widget.classifier),
                     ),
                   );
                   return;
@@ -374,7 +374,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (index == 2) {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => const NutritionScreen(),
+                      builder: (_) => NutritionScreen(classifier: widget.classifier),
                     ),
                   );
                   return;
@@ -383,7 +383,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (index == 3) {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => const ProfileScreen(),
+                      builder: (_) => ProfileScreen(classifier: widget.classifier),
                     ),
                   );
                   return;

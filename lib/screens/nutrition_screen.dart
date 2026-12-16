@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'profile_screen.dart';
 import 'history_screen.dart';
+import '../services/classifier_service.dart';
 
 class NutritionScreen extends StatelessWidget {
-  const NutritionScreen({super.key});
+  const NutritionScreen({super.key, required this.classifier});
+
+  final ClassifierService classifier;
 
   @override
   Widget build(BuildContext context) {
@@ -649,7 +652,7 @@ class NutritionScreen extends StatelessWidget {
                   if (index == 1) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const HistoryScreen(),
+                        builder: (_) => HistoryScreen(classifier: classifier),
                       ),
                     );
                     return;
@@ -658,7 +661,7 @@ class NutritionScreen extends StatelessWidget {
                   if (index == 3) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const ProfileScreen(),
+                        builder: (_) => ProfileScreen(classifier: classifier),
                       ),
                     );
                   }

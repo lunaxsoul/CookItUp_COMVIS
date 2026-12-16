@@ -37,8 +37,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/model.onnx
-    - assets/models/labels.json
+    - assets/models/
     - assets/images/
     - assets/icon/
     - assets/data/local_recipes.json
@@ -47,3 +46,53 @@ flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/icon/app_icon.png"
+
+#name: food_classifier_app
+#description: "Food identification application from images using on-device machine learning (ONNX Runtime)."
+#publish_to: "none"
+#version: 1.0.0+1
+#
+#environment:
+#  sdk: ">=3.4.0 <4.0.0"
+#
+#dependencies:
+#  flutter:
+#    sdk: flutter
+#  cupertino_icons: ^1.0.8
+#  image_picker: ^1.1.2
+#  image_cropper: ^12.2.1
+#  onnxruntime: ^1.4.1
+#  image: ^4.0.0
+#  http: ^1.2.2
+#  google_fonts: ^8.2.1
+#  photo_manager: ^3.12.0
+#  camera: ^0.12.1
+#  path_provider_foundation: 2.3.2
+#  shared_preferences: ^2.5.6
+#  path_provider: ^2.1.6
+#
+#dev_dependencies:
+#  flutter_test:
+#    sdk: flutter
+#  flutter_lints: ^6.0.0
+#  flutter_launcher_icons: ^0.14.3
+#
+#dependency_overrides:
+#  material_color_utilities: ^0.13.1
+#  test_api: ^0.7.14
+#  cli_util: ^0.6.0
+#
+#flutter:
+#  uses-material-design: true
+#
+#  assets:
+#    - assets/models/model.onnx
+#    - assets/models/labels.json
+#    - assets/images/
+#    - assets/icon/
+#    - assets/data/local_recipes.json
+#
+#flutter_launcher_icons:
+#  android: true
+#  ios: true
+#  image_path: "assets/icon/app_icon.png"

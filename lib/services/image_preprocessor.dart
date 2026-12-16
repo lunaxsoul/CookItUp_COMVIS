@@ -3,18 +3,24 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-/// Input size of the MobileNetV4 ONNX model: [1, 3, 256, 256].
-const int kModelInputSize = 256;
+class PreprocessArgs {
+  final Uint8List bytes;
+  final int size;
+  final List<double> mean;
+  final List<double> std;
 
-const List<double> _mean = [0.485, 0.456, 0.406];
-const List<double> _std = [0.229, 0.224, 0.225];
+  const PreprocessArgs({
+    required this.bytes,
+    required this.size,
+    required this.mean,
+    required this.std,
+  });
+}
 
-/// Top-level function so it can run in a background isolate via `compute`.
-///
-/// Returns a Float32List in NCHW layout (R plane, G plane, B plane),
-/// values normalized with (pixel / 255 - mean) / std.
-Float32List preprocessImageBytes(Uint8List bytes) {
-  final decoded = img.decodeImage(bytes);
+/// Top-level function
+/// Output: Float32List NCHW (plane R, G, B), (piksel / 255 - mean) / std.
+Float32List preprocessImageBytes(PreprocessArgs a) {
+  final decoded = img.decodeImage(a.bytes);
   if (decoded == null) {
     throw const FormatException('Gambar tidak bisa dibaca.');
   }
@@ -32,21 +38,21 @@ Float32List preprocessImageBytes(Uint8List bytes) {
 
   final resized = img.copyResize(
     square,
-    width: kModelInputSize,
-    height: kModelInputSize,
+    width: a.size,
+    height: a.size,
     interpolation: img.Interpolation.linear,
   );
 
-  const plane = kModelInputSize * kModelInputSize;
+  final plane = a.size * a.size;
   final data = Float32List(3 * plane);
 
-  for (var y = 0; y < kModelInputSize; y++) {
-    for (var x = 0; x < kModelInputSize; x++) {
+  for (var y = 0; y < a.size; y++) {
+    for (var x = 0; x < a.size; x++) {
       final p = resized.getPixel(x, y);
-      final i = y * kModelInputSize + x;
-      data[i] = (p.r / 255.0 - _mean[0]) / _std[0];
-      data[plane + i] = (p.g / 255.0 - _mean[1]) / _std[1];
-      data[2 * plane + i] = (p.b / 255.0 - _mean[2]) / _std[2];
+      final i = y * a.size + x;
+      data[i] = (p.r / 255.0 - a.mean[0]) / a.std[0];
+      data[plane + i] = (p.g / 255.0 - a.mean[1]) / a.std[1];
+      data[2 * plane + i] = (p.b / 255.0 - a.mean[2]) / a.std[2];
     }
   }
   return data;

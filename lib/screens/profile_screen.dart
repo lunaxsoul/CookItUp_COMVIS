@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 
 import 'nutrition_screen.dart';
 import 'history_screen.dart';
+import 'benchmark_screen.dart';
+import '../services/classifier_service.dart';
 
 class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, required this.classifier});
+
+  final ClassifierService classifier;
 
   @override
   Widget build(BuildContext context) {
@@ -72,6 +76,14 @@ class ProfileScreen extends StatelessWidget {
                         title: 'Help & Support',
                         subtitle: 'FAQs and contact us',
                         onTap: () {},
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.speed_rounded,
+                        title: 'Model Benchmark',
+                        subtitle: 'Compare the four ONNX models on this device',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => BenchmarkScreen(classifier: classifier)),
+                        ),
                       ),
                       _buildMenuItem(
                         icon: Icons.lightbulb_outline_rounded,
@@ -342,7 +354,7 @@ class ProfileScreen extends StatelessWidget {
                   if (index == 1) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const HistoryScreen(),
+                        builder: (_) => HistoryScreen(classifier: classifier),
                       ),
                     );
                     return;
@@ -351,7 +363,7 @@ class ProfileScreen extends StatelessWidget {
                   if (index == 2) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const NutritionScreen(),
+                        builder: (_) => NutritionScreen(classifier: classifier),
                       ),
                     );
                   }

@@ -146,7 +146,6 @@ class ScanHistoryService {
     );
   }
 
-  /// All scans, newest first.
   Future<List<ScanEntry>> getAll() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_scansKey);
@@ -180,8 +179,6 @@ class ScanHistoryService {
     return all.where((e) => _sameDay(e.scannedAt, day)).toList();
   }
 
-  /// Totals for one day (defaults to today). Scans without nutrition are
-  /// counted in [scans] but add nothing to the sums.
   Future<DailyTotals> totalsForDay([DateTime? day]) async {
     final entries = await entriesForDay(day ?? DateTime.now());
     int kcal = 0;
@@ -213,8 +210,6 @@ class ScanHistoryService {
 
   Future<int> totalScans() async => (await getAll()).length;
 
-  /// Consecutive days with at least one scan. Counts back from today, or from
-  /// yesterday if nothing has been scanned yet today.
   Future<int> currentStreak() async {
     final all = await getAll();
     if (all.isEmpty) return 0;

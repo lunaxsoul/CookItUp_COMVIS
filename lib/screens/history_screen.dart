@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 
 import '../models/history_record.dart';
 import '../services/history_service.dart';
+import '../services/classifier_service.dart';
 import 'nutrition_screen.dart';
 import 'profile_screen.dart';
 import 'result_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  const HistoryScreen({super.key, required this.classifier});
+
+  final ClassifierService classifier;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -409,7 +412,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   if (index == 2) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const NutritionScreen(),
+                        builder: (_) => NutritionScreen(classifier: widget.classifier),
                       ),
                     );
                     return;
@@ -418,7 +421,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   if (index == 3) {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const ProfileScreen(),
+                        builder: (_) => ProfileScreen(classifier: widget.classifier),
                       ),
                     );
                     return;
