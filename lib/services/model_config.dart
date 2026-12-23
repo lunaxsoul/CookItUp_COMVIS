@@ -1,4 +1,4 @@
-/// untuk menambah model baru tanpa menyentuh kode lain.
+/// add new model
 class ModelConfig {
   final String id;
   final String asset;
@@ -20,24 +20,9 @@ class ModelConfig {
 }
 
 const List<ModelConfig> kModelConfigs = [
-  ModelConfig(
-    id: 'MobileNetV4',
-    asset: 'assets/models/MOBILENETV4.onnx',
-    inputSize: 256,
-  ),
-  ModelConfig(
-    id: 'EfficientNet',
-    asset: 'assets/models/efficientnet.onnx',
-    inputSize: 256,
-  ),
-  ModelConfig(
-    id: 'DeiT-Tiny',
-    asset: 'assets/models/DEIT_TINY.onnx',
-    inputSize: 224,
-  ),
-  ModelConfig(
-    id: 'ResNet50',
-    asset: 'assets/models/RESNET50.onnx',
-    inputSize: 256,
-  ),
+  ModelConfig(id: 'MobileNetV4', asset: 'assets/models/MobileNetV4.onnx'),
+  ModelConfig(id: 'EfficientNet', asset: 'assets/models/EfficientNet.onnx'),
+  ModelConfig(id: 'ResNet50', asset: 'assets/models/ResNet50.onnx'),
+  ModelConfig(id: 'EfficientViT', asset: 'assets/models/EfficientVIT.onnx'),
+  ModelConfig(id: 'TinyViT-5M', asset: 'assets/models/TinyVit5m.onnx'),
 ];

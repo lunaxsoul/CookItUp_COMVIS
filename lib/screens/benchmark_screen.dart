@@ -1,295 +1,350 @@
+// Layar benchmark model (ditaruh di lib/screens/benchmark_screen.dart).
+// Dibuka dari dalam app, mis. lewat Navigator.push(... const BenchmarkScreen()).
+// Jalankan app dengan --release atau --profile di HP fisik.
+
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart' show kProfileMode, kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:onnxruntime/onnxruntime.dart';
 
-import '../services/classifier_service.dart';
 import '../services/model_config.dart';
 
-class BenchmarkScreen extends StatefulWidget {
-  const BenchmarkScreen({super.key, required this.classifier});
+// ---- Protokol benchmark (samakan dengan yang ditulis di laporan) ----
+const int kWarmupRuns = 20;
+const int kTimedRuns = 200;
+const int kCooldownSeconds = 60; // jeda antar model agar HP tidak thermal throttling
+const int kIntraOpThreads = 0; // 0 = default ONNX Runtime (semua core)
 
-  final ClassifierService classifier;
+class BenchResult {
+  BenchResult({
+    required this.round,
+    required this.model,
+    this.sizeMiB = 0,
+    this.loadMs = 0,
+    this.mean = 0,
+    this.median = 0,
+    this.p95 = 0,
+    this.std = 0,
+    this.min = 0,
+    this.max = 0,
+    this.numClasses = 0,
+    this.error,
+  });
+
+  final int round;
+  final String model;
+  final double sizeMiB;
+  final double loadMs;
+  final double mean, median, p95, std, min, max;
+  final int numClasses;
+  final String? error;
+
+  static const csvHeader =
+      'round,model,file_size_mib,load_ms,mean_ms,median_ms,p95_ms,std_ms,min_ms,max_ms,num_classes,error';
+
+  String _f(double v) => v.toStringAsFixed(2);
+
+  String toCsv() => [
+    round,
+    model,
+    _f(sizeMiB),
+    _f(loadMs),
+    _f(mean),
+    _f(median),
+    _f(p95),
+    _f(std),
+    _f(min),
+    _f(max),
+    numClasses,
+    (error ?? '').replaceAll(RegExp(r'[,\n\r]'), ' '),
+  ].join(',');
+}
+
+/// Mengukur satu model: waktu load, lalu [kWarmupRuns] warm-up dan
+/// [kTimedRuns] run terukur (batch size 1, input acak dengan seed tetap).
+/// Yang diukur: durasi `session.runAsync` (inferensi saja, tanpa
+/// preprocessing gambar), sama seperti yang dipakai di app.
+Future<BenchResult> benchmarkModel(
+    ModelConfig c,
+    int round,
+    void Function(String) onStatus,
+    ) async {
+  OrtEnv.instance.init();
+  OrtSession? session;
+  OrtSessionOptions? options;
+  OrtValueTensor? input;
+  OrtRunOptions? runOptions;
+
+  try {
+    onStatus('${c.id}: memuat model...');
+    final loadSw = Stopwatch()..start();
+    final data = await rootBundle.load(c.asset);
+    final bytes = data.buffer.asUint8List();
+    options = OrtSessionOptions();
+    if (kIntraOpThreads > 0) options.setIntraOpNumThreads(kIntraOpThreads);
+    session = OrtSession.fromBuffer(bytes, options);
+    loadSw.stop();
+    final sizeMiB = bytes.lengthInBytes / (1024 * 1024);
+
+    final rnd = math.Random(42);
+    final n = 3 * c.inputSize * c.inputSize;
+    final pixels = Float32List(n);
+    for (var i = 0; i < n; i++) {
+      pixels[i] = rnd.nextDouble() * 2 - 1;
+    }
+    input = OrtValueTensor.createTensorWithDataList(
+      pixels,
+      [1, 3, c.inputSize, c.inputSize],
+    );
+    runOptions = OrtRunOptions();
+
+    var numClasses = 0;
+    Future<double> runOnce() async {
+      final sw = Stopwatch()..start();
+      final outs = await session!.runAsync(runOptions!, {c.inputName: input!});
+      sw.stop();
+      if (numClasses == 0 && outs != null && outs[0] != null) {
+        numClasses = ((outs[0]!.value as List).first as List).length;
+      }
+      outs?.forEach((e) => e?.release());
+      return sw.elapsedMicroseconds / 1000.0;
+    }
+
+    for (var i = 0; i < kWarmupRuns; i++) {
+      await runOnce();
+      if ((i + 1) % 10 == 0) {
+        onStatus('${c.id}: warm-up ${i + 1}/$kWarmupRuns');
+      }
+    }
+
+    final times = <double>[];
+    for (var i = 0; i < kTimedRuns; i++) {
+      times.add(await runOnce());
+      if ((i + 1) % 25 == 0) {
+        onStatus('${c.id}: run ${i + 1}/$kTimedRuns');
+      }
+    }
+
+    final sorted = [...times]..sort();
+    final mean = times.reduce((a, b) => a + b) / times.length;
+    final median = sorted.length.isOdd
+        ? sorted[sorted.length ~/ 2]
+        : (sorted[sorted.length ~/ 2 - 1] + sorted[sorted.length ~/ 2]) / 2;
+    // P95 metode nearest-rank: elemen ke-ceil(0.95 * n).
+    final p95 = sorted[(0.95 * sorted.length).ceil() - 1];
+    final variance =
+        times.map((t) => (t - mean) * (t - mean)).reduce((a, b) => a + b) /
+            (times.length - 1);
+
+    return BenchResult(
+      round: round,
+      model: c.id,
+      sizeMiB: sizeMiB,
+      loadMs: loadSw.elapsedMicroseconds / 1000.0,
+      mean: mean,
+      median: median,
+      p95: p95,
+      std: math.sqrt(variance),
+      min: sorted.first,
+      max: sorted.last,
+      numClasses: numClasses,
+    );
+  } finally {
+    input?.release();
+    runOptions?.release();
+    session?.release();
+    options?.release();
+  }
+}
+
+class BenchmarkScreen extends StatefulWidget {
+  const BenchmarkScreen({super.key});
 
   @override
   State<BenchmarkScreen> createState() => _BenchmarkScreenState();
 }
 
 class _BenchmarkScreenState extends State<BenchmarkScreen> {
-  static const _device = 'Samsung Galaxy A71';
-  static const _os = 'Android 12';
-  static const _runtime = 'ONNX Runtime 1.4.1';
-  static const _warmups = 20;
-  static const _runs = 200;
-
-  final _picker = ImagePicker();
-  XFile? _sampleImage;
+  final _results = <BenchResult>[];
+  String _device = 'Membaca info perangkat...';
+  String _status = 'Siap.';
   bool _running = false;
-  String? _status;
-  final Map<String, Map<String, dynamic>> _results = {};
+  int _round = 0;
 
-  Future<void> _chooseImage() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
-    if (picked == null || !mounted) return;
-    setState(() {
-      _sampleImage = picked;
-      _results.clear();
-      _status = null;
-    });
+  String get _mode =>
+      kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug');
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDevice();
+  }
+
+  Future<void> _loadDevice() async {
+    final plugin = DeviceInfoPlugin();
+    String info;
+    try {
+      if (Platform.isAndroid) {
+        final a = await plugin.androidInfo;
+        info = '${a.manufacturer} ${a.model} | Android ${a.version.release} '
+            '(SDK ${a.version.sdkInt}) | ${a.supportedAbis.first} | ${a.hardware}'
+            '${a.isPhysicalDevice ? '' : ' | EMULATOR'}';
+      } else if (Platform.isIOS) {
+        final i = await plugin.iosInfo;
+        info = '${i.name} | ${i.utsname.machine} | iOS ${i.systemVersion}'
+            '${i.isPhysicalDevice ? '' : ' | EMULATOR'}';
+      } else {
+        info = Platform.operatingSystemVersion;
+      }
+    } catch (e) {
+      info = 'Info perangkat gagal dibaca: $e';
+    }
+    if (mounted) setState(() => _device = info);
+  }
+
+  void _setStatus(String s) {
+    if (mounted) setState(() => _status = s);
   }
 
   Future<void> _runAll() async {
-    final sample = _sampleImage;
-    if (sample == null || _running) return;
-
+    if (_running) return;
     setState(() {
       _running = true;
-      _results.clear();
-      _status = 'Preparing benchmark...';
+      _round++;
     });
 
-    final classifier = widget.classifier;
-    final originalConfig = classifier.config;
-    try {
-      final imageBytes = await sample.readAsBytes();
-      for (final config in kModelConfigs) {
-        if (!mounted) break;
-        setState(() => _status = 'Testing ${config.id}...');
+    for (var i = 0; i < kModelConfigs.length; i++) {
+      final c = kModelConfigs[i];
+      BenchResult r;
+      try {
+        r = await benchmarkModel(c, _round, _setStatus);
+      } catch (e) {
+        r = BenchResult(round: _round, model: c.id, error: e.toString());
+      }
+      if (!mounted) return;
+      setState(() => _results.add(r));
 
-        try {
-          await classifier.reloadModel(config);
-          final loadMs = classifier.lastModelLoadTime.inMicroseconds / 1000.0;
-          final sizeMb = classifier.lastModelSizeBytes / (1024 * 1024);
-          final stats = await classifier.benchmarkInference(
-            imageBytes,
-            warmupRuns: _warmups,
-            timedRuns: _runs,
-          );
-
-          if (!mounted) break;
-          setState(() {
-            _results[config.id] = {
-              'load_ms': loadMs,
-              'size_mb': sizeMb,
-              'mean_ms': stats.meanMs,
-              'median_ms': stats.medianMs,
-              'p95_ms': stats.p95Ms,
-              'runs': stats.runs,
-              'status': 'Completed',
-            };
-          });
-        } catch (error) {
-          if (!mounted) break;
-          setState(() {
-            _results[config.id] = {
-              'status': 'Failed: $error',
-            };
-          });
+      if (i < kModelConfigs.length - 1) {
+        for (var s = kCooldownSeconds; s > 0; s--) {
+          _setStatus('Cooldown $s dtk sebelum model berikutnya...');
+          await Future<void>.delayed(const Duration(seconds: 1));
         }
       }
-      if (mounted) setState(() => _status = 'Benchmark finished.');
-    } catch (error) {
-      if (mounted) setState(() => _status = 'Benchmark error: $error');
-    } finally {
-      // Restore the app's original model so normal food scanning still works.
-      try {
-        await classifier.reloadModel(originalConfig);
-      } catch (restoreError) {
-        if (mounted) setState(() => _status = 'Benchmark ended, but restoring the app model failed: $restoreError');
-      }
-      if (mounted) setState(() => _running = false);
     }
+    _setStatus('Selesai (ronde $_round). Tekan Salin hasil.');
+    if (mounted) setState(() => _running = false);
   }
 
-  String _csv() {
-    final rows = <List<String>>[
-      ['Device', _device],
-      ['OS', _os],
-      ['Runtime', _runtime],
-      ['Warm-up runs', '$_warmups'],
-      ['Timed runs', '$_runs'],
-      [],
-      ['Model', 'Status', 'Load time (ms)', 'File size (MB)', 'Mean (ms)', 'Median (ms)', 'P95 (ms)'],
-    ];
-    for (final config in kModelConfigs) {
-      final r = _results[config.id];
-      rows.add([
-        config.id,
-        '${r?['status'] ?? 'Not tested'}',
-        '${r?['load_ms'] ?? ''}',
-        '${r?['size_mb'] ?? ''}',
-        '${r?['mean_ms'] ?? ''}',
-        '${r?['median_ms'] ?? ''}',
-        '${r?['p95_ms'] ?? ''}',
-      ]);
+  Future<void> _copy() async {
+    final text = StringBuffer()
+      ..writeln('# device: $_device')
+      ..writeln('# build mode: $_mode')
+      ..writeln('# warmup: $kWarmupRuns, timed: $kTimedRuns, batch: 1, '
+          'intra-op threads: ${kIntraOpThreads == 0 ? "default" : kIntraOpThreads}')
+      ..writeln(BenchResult.csvHeader);
+    for (final r in _results) {
+      text.writeln(r.toCsv());
     }
-    return rows.map((row) => row.map((v) => '"${v.replaceAll('"', '""')}"').join(',')).join('\n');
+    await Clipboard.setData(ClipboardData(text: text.toString()));
+    _setStatus('Hasil disalin ke clipboard (format CSV).');
   }
-
-  Future<void> _copyCsv() async {
-    await Clipboard.setData(ClipboardData(text: _csv()));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Benchmark CSV copied to clipboard.')),
-    );
-  }
-
-  String _fmt(dynamic value) => value is num ? value.toStringAsFixed(2) : '—';
 
   @override
   Widget build(BuildContext context) {
-    final completed = _results.values.where((r) => r['status'] == 'Completed').length;
     return Scaffold(
       appBar: AppBar(title: const Text('Model Benchmark')),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            _infoCard(),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Test image', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                    const SizedBox(height: 6),
-                    Text(
-                      _sampleImage?.name ?? 'Choose one image to use as the same input for all four models.',
-                      style: const TextStyle(color: Colors.black54),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_device, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 4),
+              Text(
+                'Mode: $_mode | $kWarmupRuns warm-up + $kTimedRuns run | batch 1',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (_device.contains('EMULATOR'))
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'EMULATOR: latensi mengikuti CPU komputer, bukan HP. '
+                        'Valid untuk cek kompatibilitas saja, jangan digabung '
+                        'dengan angka HP fisik.',
+                    style: TextStyle(color: Colors.orange),
+                  ),
+                ),
+              if (_mode == 'debug')
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'PERINGATAN: mode debug tidak valid untuk benchmark. '
+                        'Jalankan dengan --profile atau --release di HP fisik.',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton(
+                    onPressed: _running ? null : _runAll,
+                    child: Text(_running ? 'Berjalan...' : 'Jalankan semua model'),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                    onPressed: _results.isEmpty ? null : _copy,
+                    child: const Text('Salin hasil'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(_status),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      columnSpacing: 14,
+                      columns: const [
+                        DataColumn(label: Text('Rd')),
+                        DataColumn(label: Text('Model')),
+                        DataColumn(label: Text('MiB')),
+                        DataColumn(label: Text('Load ms')),
+                        DataColumn(label: Text('Mean')),
+                        DataColumn(label: Text('Median')),
+                        DataColumn(label: Text('P95')),
+                        DataColumn(label: Text('Kelas')),
+                      ],
+                      rows: [
+                        for (final r in _results)
+                          DataRow(cells: [
+                            DataCell(Text('${r.round}')),
+                            DataCell(Text(r.model)),
+                            DataCell(Text(r.error != null
+                                ? 'ERR'
+                                : r.sizeMiB.toStringAsFixed(1))),
+                            DataCell(Text(r.loadMs.toStringAsFixed(0))),
+                            DataCell(Text(r.mean.toStringAsFixed(1))),
+                            DataCell(Text(r.median.toStringAsFixed(1))),
+                            DataCell(Text(r.p95.toStringAsFixed(1))),
+                            DataCell(Text('${r.numClasses}')),
+                          ]),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: _running ? null : _chooseImage,
-                      icon: const Icon(Icons.image_outlined),
-                      label: const Text('Choose test image'),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: (_running || _sampleImage == null) ? null : _runAll,
-                        icon: _running
-                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.play_arrow_rounded),
-                        label: Text(_running ? 'Benchmark running...' : 'Run all 4 models'),
-                      ),
-                    ),
-                    if (_status != null) ...[
-                      const SizedBox(height: 12),
-                      Text(_status!, style: const TextStyle(color: Color(0xFF285F53))),
-                    ],
-                    if (_running) ...[
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(value: _results.length / kModelConfigs.length),
-                    ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Results', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('$completed/${kModelConfigs.length} completed', style: const TextStyle(color: Colors.black54)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            for (final config in kModelConfigs) _resultCard(config.id, _results[config.id]),
-            if (_results.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _running ? null : _copyCsv,
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('Copy results as CSV'),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Latency measures ONNX inference only. Image decoding and preprocessing are excluded. Accuracy and macro-F1 must be evaluated separately using a labeled test dataset.',
-                style: TextStyle(fontSize: 12, color: Colors.black54),
-              ),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
-
-  Widget _infoCard() {
-    return Card(
-      color: const Color(0xFFEAF0E7),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
-            Text('Benchmark device', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            SizedBox(height: 10),
-            _InfoLine(label: 'Device', value: _device),
-            _InfoLine(label: 'Operating system', value: _os),
-            _InfoLine(label: 'Runtime', value: _runtime),
-            _InfoLine(label: 'Warm-up / timed', value: '20 / 200 runs per model'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _resultCard(String name, Map<String, dynamic>? result) {
-    final ok = result?['status'] == 'Completed';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(name, style: const TextStyle(fontWeight: FontWeight.w800)),
-                Text(
-                  '${result?['status'] ?? 'Not tested'}',
-                  style: TextStyle(fontSize: 11, color: ok ? Colors.green.shade700 : Colors.black54),
-                ),
-              ],
-            ),
-            if (ok) ...[
-              const Divider(height: 18),
-              _MetricLine(label: 'Model load', value: '${_fmt(result!['load_ms'])} ms'),
-              _MetricLine(label: 'File size', value: '${_fmt(result['size_mb'])} MB'),
-              _MetricLine(label: 'Mean latency', value: '${_fmt(result['mean_ms'])} ms'),
-              _MetricLine(label: 'Median latency', value: '${_fmt(result['median_ms'])} ms'),
-              _MetricLine(label: 'P95 latency', value: '${_fmt(result['p95_ms'])} ms'),
-            ] else if (result != null) ...[
-              const SizedBox(height: 6),
-              Text('${result['status']}', style: const TextStyle(fontSize: 12, color: Colors.red)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InfoLine extends StatelessWidget {
-  const _InfoLine({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(label), Text(value, style: const TextStyle(fontWeight: FontWeight.w600))]),
-  );
-}
-
-class _MetricLine extends StatelessWidget {
-  const _MetricLine({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(label, style: const TextStyle(color: Colors.black54)), Text(value, style: const TextStyle(fontWeight: FontWeight.w600))]),
-  );
 }
