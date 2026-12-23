@@ -82,7 +82,7 @@ class ProfileScreen extends StatelessWidget {
                         title: 'Model Benchmark',
                         subtitle: 'Compare the four ONNX models on this device',
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const BenchmarkScreen()),
+                          MaterialPageRoute(builder: (_) => BenchmarkScreen(classifier: classifier)),
                         ),
                       ),
                       _buildMenuItem(
